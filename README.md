@@ -36,10 +36,10 @@ Cell Info's band detection and the scan are Quectel-specific.
 
 ### Option 1: download the package (recommended)
 
-On the router (replace `<owner>/<repo>` with this repository):
+On the router:
 
 ```sh
-wget -O /tmp/luci-app-modemctl.apk https://github.com/<owner>/<repo>/releases/latest/download/luci-app-modemctl.apk
+wget -O /tmp/luci-app-modemctl.apk https://github.com/rbflurry/luci-app-modemctl/releases/latest/download/luci-app-modemctl.apk
 apk add --allow-untrusted /tmp/luci-app-modemctl.apk
 ```
 
