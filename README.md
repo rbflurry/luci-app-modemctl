@@ -12,6 +12,16 @@ It adds a **Modem** menu to LuCI with four pages:
 | **Band Locking** | Picks the allowed and preferred network mode and which 3G / LTE / 5G NR bands are enabled. Shows the bands in use now (including carrier aggregation) and live per-carrier signal. |
 | **Cell Info** | Shows the carriers in use and tower details (eNB / gNB ID, sector, cell ID, TAC, PCI) with a CellMapper link, plus neighbour cells and a full network scan of every nearby LTE and 5G cell. |
 
+## Screenshots
+
+| Text Messages | SIM Slots |
+| --- | --- |
+| ![Text Messages](docs/screenshots/sms.png) | ![SIM Slots](docs/screenshots/sim.png) |
+| **Band Locking** | **Cell Info** |
+| ![Band Locking](docs/screenshots/bands.png) | ![Cell Info](docs/screenshots/cells.png) |
+
+Phone numbers, SIM identifiers and tower IDs are masked in these screenshots.
+
 Everything goes through **ModemManager** (`mmcli`), so it works with a standard
 `proto 'modemmanager'` cellular interface and does not compete with ModemManager for the modem.
 
