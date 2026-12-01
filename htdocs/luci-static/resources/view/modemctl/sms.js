@@ -51,7 +51,7 @@ return view.extend({
 		if (!tbody)
 			return;
 
-		dom.content(err, res?.error ? E('div', { 'class': 'alert-message warning' }, res.error) : '');
+		dom.content(err, res?.error ? E('div', { 'class': 'alert-message warning' }, [ res.error ]) : '');
 
 		const msgs = (res?.messages ?? []).slice().sort((a, b) =>
 			(Date.parse(b.timestamp ?? '') || 0) - (Date.parse(a.timestamp ?? '') || 0));
@@ -77,11 +77,11 @@ return view.extend({
 						'change': ev => ev.target.checked ? this.selected.add(m.path) : this.selected.delete(m.path)
 					})),
 				E('td', { 'class': 'td', 'style': 'white-space:nowrap' }, [
-					E('strong', m.number ?? '-'), E('br'),
-					E('small', incoming ? _('Received') : _('Sent') + (m.state ? ' (' + m.state + ')' : ''))
+					E('strong', [ m.number ?? '-' ]), E('br'),
+					E('small', [ incoming ? _('Received') : _('Sent') + (m.state ? ' (' + m.state + ')' : '') ])
 				]),
-				E('td', { 'class': 'td', 'style': 'white-space:pre-wrap;word-break:break-word' }, m.text ?? E('em', _('(no text)'))),
-				E('td', { 'class': 'td', 'style': 'white-space:nowrap' }, fmtTime(m.timestamp)),
+				E('td', { 'class': 'td', 'style': 'white-space:pre-wrap;word-break:break-word' }, [ m.text ?? E('em', _('(no text)')) ]),
+				E('td', { 'class': 'td', 'style': 'white-space:nowrap' }, [ fmtTime(m.timestamp) ]),
 				E('td', { 'class': 'td cbi-section-actions' }, [
 					incoming && m.number ? E('button', {
 						'class': 'btn cbi-button',
@@ -113,7 +113,7 @@ return view.extend({
 
 		return paths.reduce((p, path) => p.then(() => callDelete(path).then(r => {
 			if (r?.error)
-				ui.addNotification(null, E('p', _('Delete failed: %s').format(r.error)), 'error');
+				ui.addNotification(null, E('p', [ _('Delete failed: %s').format(r.error) ]), 'error');
 			this.selected.delete(path);
 		})), Promise.resolve()).then(() => this.refresh());
 	},
@@ -129,13 +129,13 @@ return view.extend({
 
 		return callSend(number, text).then(r => {
 			if (r?.error) {
-				ui.addNotification(null, E('p', _('Sending failed: %s').format(r.error)), 'error');
+				ui.addNotification(null, E('p', [ _('Sending failed: %s').format(r.error) ]), 'error');
 				return;
 			}
 
 			txtEl.value = '';
 			txtEl.dispatchEvent(new Event('input'));
-			ui.addNotification(null, E('p', _('Message sent to %s.').format(number)), 'info');
+			ui.addNotification(null, E('p', [ _('Message sent to %s.').format(number) ]), 'info');
 
 			return this.refresh();
 		});

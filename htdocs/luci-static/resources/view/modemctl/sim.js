@@ -13,7 +13,7 @@ const callTtlStatus = rpc.declare({ object: 'modemctl', method: 'ttl_status' });
 function row(label, value) {
 	return E('tr', { 'class': 'tr' }, [
 		E('td', { 'class': 'td left', 'style': 'width:33%' }, label),
-		E('td', { 'class': 'td left' }, value ?? '-')
+		E('td', { 'class': 'td left' }, [ value ?? '-' ])
 	]);
 }
 
@@ -23,7 +23,7 @@ return view.extend({
 	},
 
 	renderStatus(st) {
-		const err = st?.error ? E('div', { 'class': 'alert-message warning' }, st.error) : '';
+		const err = st?.error ? E('div', { 'class': 'alert-message warning' }, [ st.error ]) : '';
 
 		const modem = st?.modem ? E('table', { 'class': 'table' }, [
 			row(_('Modem'), [ st.manufacturer, st.model ].filter(Boolean).join(' ')),
@@ -65,7 +65,7 @@ return view.extend({
 
 		const progress = (st?.switching || st?.switch_log) ? E('div', { 'class': 'cbi-section' }, [
 			E('h3', st.switching ? _('SIM switch in progress…') : _('Last SIM switch')),
-			E('pre', { 'style': 'white-space:pre-wrap;max-height:16em;overflow:auto' }, st.switch_log || '…')
+			E('pre', { 'style': 'white-space:pre-wrap;max-height:16em;overflow:auto' }, [ st.switch_log || '…' ])
 		]) : '';
 
 		dom.content(this.statusBox, [
@@ -87,7 +87,7 @@ return view.extend({
 					'click': ui.createHandlerFn(this, () => callSwitch(slot).then(r => {
 						ui.hideModal();
 						if (r?.error)
-							ui.addNotification(null, E('p', _('SIM switch failed: %s').format(r.error)), 'error');
+							ui.addNotification(null, E('p', [ _('SIM switch failed: %s').format(r.error) ]), 'error');
 						return this.refresh();
 					}))
 				}, _('Switch'))
@@ -103,10 +103,10 @@ return view.extend({
 			E('h3', _('TTL / hop-limit rules in the firewall now')),
 			foreign.length ? E('div', { 'class': 'alert-message warning' }, [
 				E('p', _('Other TTL / hop-limit rules are also installed. They run before the per-slot setting and may cover all interfaces, not just the cellular one:')),
-				E('ul', foreign.map(f => E('li', [ E('code', f.file), E('pre', { 'style': 'margin:.25em 0' }, f.content) ])))
+				E('ul', foreign.map(f => E('li', [ E('code', [ f.file ]), E('pre', { 'style': 'margin:.25em 0' }, [ f.content ]) ])))
 			]) : '',
 			rules.length
-				? E('pre', { 'style': 'white-space:pre-wrap' }, rules.join('\n'))
+				? E('pre', { 'style': 'white-space:pre-wrap' }, [ rules.join('\n') ])
 				: E('em', _('No TTL or hop-limit rules are active.'))
 		]));
 	},

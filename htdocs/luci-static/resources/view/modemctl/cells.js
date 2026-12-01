@@ -82,7 +82,7 @@ function copyText(text) {
 		return navigator.clipboard.writeText(text);
 
 	// LuCI is usually served over plain http, where the Clipboard API is unavailable
-	const ta = E('textarea', { 'style': 'position:fixed;opacity:0' }, text);
+	const ta = E('textarea', { 'style': 'position:fixed;opacity:0' }, [ text ]);
 	document.body.appendChild(ta);
 	ta.select();
 	document.execCommand('copy');
@@ -91,7 +91,7 @@ function copyText(text) {
 }
 
 function td(v, extra) {
-	return E('td', Object.assign({ 'class': 'td' }, extra ?? {}), v ?? '-');
+	return E('td', Object.assign({ 'class': 'td' }, extra ?? {}), [ v ?? '-' ]);
 }
 
 function table(headers, rows) {
@@ -199,7 +199,7 @@ return view.extend({
 		return E('div', { 'class': 'cbi-section', 'style': 'flex:1;min-width:300px' }, [
 			E('h3', nr ? _('5G NR tower') : _('LTE tower')),
 			E('table', { 'class': 'table' }, rows.map(r => E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td left', 'style': 'width:40%' }, r[0]), E('td', { 'class': 'td left' }, r[1])
+				E('td', { 'class': 'td left', 'style': 'width:40%' }, [ r[0] ]), E('td', { 'class': 'td left' }, [ r[1] ])
 			]))),
 			E('div', { 'style': 'margin-top:.5em' }, [
 				link ? E('a', { 'class': 'btn cbi-button cbi-button-action', 'href': link, 'target': '_blank', 'rel': 'noopener noreferrer' }, _('Open CellMapper')) : '',
@@ -223,7 +223,7 @@ return view.extend({
 		const parts = [];
 
 		if (info?.error)
-			parts.push(E('div', { 'class': 'alert-message warning' }, info.error));
+			parts.push(E('div', { 'class': 'alert-message warning' }, [ info.error ]));
 
 		const serving = q?.serving ?? {};
 		const operator = q?.operator?.operator ?? info?.operator ?? '-';
@@ -234,7 +234,7 @@ return view.extend({
 				[ _('Operator'), ids.mcc ? '%s (%s-%s)'.format(operator, ids.mcc, ids.mnc) : operator ],
 				[ _('Mode'), serving.mode ?? '-' ],
 				[ _('Data source'), q ? _('Quectel AT tools (5g-info)') : _('ModemManager cell info') ]
-			].map(r => E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left', 'style': 'width:33%' }, r[0]), E('td', { 'class': 'td left' }, r[1]) ])))
+			].map(r => E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left', 'style': 'width:33%' }, [ r[0] ]), E('td', { 'class': 'td left' }, [ r[1] ]) ])))
 		]));
 
 		// Carriers in use
@@ -330,7 +330,7 @@ return view.extend({
 		]));
 
 		if (res?.log)
-			parts.push(E('pre', { 'style': 'white-space:pre-wrap;max-height:10em;overflow:auto' }, res.log.trim()));
+			parts.push(E('pre', { 'style': 'white-space:pre-wrap;max-height:10em;overflow:auto' }, [ res.log.trim() ]));
 
 		if (cells.length) {
 			const byBand = {};
@@ -349,11 +349,11 @@ return view.extend({
 				cells.map(c => E('tr', { 'class': 'tr', 'title': c.raw }, [
 					td(c.rat == 'NR5G' ? '5G NR' : 'LTE'), td(c.operator), td('%s-%s'.format(c.mcc, c.mnc)),
 					td(bandLabel(c.rat, null, c.channel)), td(c.channel), td(fmtMHz(c.mhz)), td(c.pci),
-					td(sig(c.rsrp, 'dBm')), td(sig(c.rsrq, 'dB')), td(E('small', c.extra || '-'))
+					td(sig(c.rsrp, 'dBm')), td(sig(c.rsrq, 'dB')), td(E('small', [ c.extra || '-' ]))
 				]))));
 		}
 		else if (res?.output && !res.running) {
-			parts.push(E('div', [ E('p', _('The scan returned no cells. Raw response:')), E('pre', res.output) ]));
+			parts.push(E('div', [ E('p', _('The scan returned no cells. Raw response:')), E('pre', [ res.output ]) ]));
 		}
 
 		dom.content(this.scanBox, parts);
@@ -370,7 +370,7 @@ return view.extend({
 					'click': ui.createHandlerFn(this, () => callScanStart().then(r => {
 						ui.hideModal();
 						if (r?.error)
-							ui.addNotification(null, E('p', _('Scan failed to start: %s').format(r.error)), 'error');
+							ui.addNotification(null, E('p', [ _('Scan failed to start: %s').format(r.error) ]), 'error');
 						return this.refreshScan();
 					}))
 				}, _('Start scan'))
