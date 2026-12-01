@@ -20,6 +20,39 @@ modem_state() {
 	mmcli -K -m "$1" 2>/dev/null | sed -n 's/^modem\.generic\.state[[:space:]]*:[[:space:]]*//p' | head -n1
 }
 
+# Number of bands ModemManager knows the modem supports; empty when it
+# loaded none (mmcli then prints no length at all).
+modem_bands() {
+	mmcli -K -m "$1" 2>/dev/null | sed -n 's/^modem\.generic\.supported-bands\.length[[:space:]]*:[[:space:]]*//p' | head -n1
+}
+
+# Wait for ModemManager to export the modem again, under a new D-Bus
+# path, and set M2 to it. Returns non-zero if it does not come back.
+wait_modem() {
+	local n=0 ST
+	M2=
+	while [ $n -lt 120 ]; do
+		sleep 3
+		n=$((n + 3))
+		M2="$(modem_path)"
+		[ -n "$M2" ] || continue
+		ST="$(modem_state "$M2")"
+		case "$ST" in
+			disabled|enabling|enabled|searching|registered|connecting|connected)
+				log "modem $M2 is $ST"
+				return 0 ;;
+			locked)
+				log "modem $M2 is locked: the SIM in slot $SLOT needs a PIN; unlock it before connecting"
+				return 0 ;;
+			failed)
+				log "modem $M2 failed: $(mmcli -K -m "$M2" | sed -n 's/^modem\.generic\.state-failed-reason[[:space:]]*:[[:space:]]*//p') (is there a SIM in slot $SLOT?)"
+				return 0 ;;
+		esac
+	done
+	log "modem did not come back within ${n}s"
+	return 1
+}
+
 : > "$LOG"
 echo $$ > "$PIDFILE"
 trap 'rm -f "$PIDFILE"' EXIT
@@ -47,29 +80,20 @@ if ! OUT="$(mmcli -m "$M" --set-primary-sim-slot="$SLOT" 2>&1)"; then
 fi
 log "$OUT"
 
-# The modem re-probes and comes back under a new D-Bus path.
 log "waiting for the modem to come back"
-n=0
-M2=
-while [ $n -lt 120 ]; do
-	sleep 3
-	n=$((n + 3))
-	M2="$(modem_path)"
-	[ -n "$M2" ] || continue
-	ST="$(modem_state "$M2")"
-	case "$ST" in
-		disabled|enabling|enabled|searching|registered|connecting|connected)
-			log "modem $M2 is $ST"
-			break ;;
-		locked)
-			log "modem $M2 is locked: the SIM in slot $SLOT needs a PIN; unlock it before connecting"
-			break ;;
-		failed)
-			log "modem $M2 failed: $(mmcli -K -m "$M2" | sed -n 's/^modem\.generic\.state-failed-reason[[:space:]]*:[[:space:]]*//p') (is there a SIM in slot $SLOT?)"
-			break ;;
-	esac
-done
-[ -n "$M2" ] || log "modem did not come back within ${n}s"
+if wait_modem; then
+	# ModemManager re-probes the modem right after the switch, while the
+	# modem is still restarting its own services (MBIM and AT requests
+	# time out for a few seconds). It can then come up without the
+	# modem's band list, and nothing reloads it: band locking stays
+	# broken until ModemManager restarts. Seen on a Quectel RM520N-GL,
+	# once in two switches.
+	if [ -z "$(modem_bands "$M2")" ] || [ "$(modem_bands "$M2")" = 0 ]; then
+		log "ModemManager did not load the modem's bands; restarting it"
+		/etc/init.d/modemmanager restart
+		wait_modem
+	fi
+fi
 
 APN="$(uci -q get modemctl.slot$SLOT.apn)"
 if [ -n "$APN" ]; then
@@ -96,5 +120,15 @@ for i in $IFACES; do
 	log "bringing up interface $i"
 	ifup "$i"
 done
+
+# A SIM switch also drops the modem's cell lock (Quectel AT+QNWLOCK).
+# quectel-5g-tools re-applies its band and cell locks at boot through
+# 5g-cell-lock: run it now too. It waits for the AT port, which is mute
+# for a minute or two after a switch, and clears a cell lock that leaves
+# the modem without service.
+if [ -x /etc/init.d/5g-cell-lock ] && /etc/init.d/5g-cell-lock enabled; then
+	log "re-applying quectel-5g-tools band and cell locks (5g-cell-lock)"
+	/etc/init.d/5g-cell-lock restart
+fi
 
 log "done"
