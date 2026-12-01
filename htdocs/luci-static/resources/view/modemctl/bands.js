@@ -30,6 +30,17 @@ function bandNum(b) {
 	return +b.split('-')[1];
 }
 
+function has4g(mode) {
+	return (mode?.allowed ?? '').split('|').includes('4g');
+}
+
+// quectel-5g-tools keeps band locks in /etc/config/quectel; a null list
+// means every band of that RAT.
+function lockedBands(lock, prefix, supported) {
+	const list = prefix == 'eutran' ? lock.lte_bands : prefix == 'ngran' ? lock.nr5g_bands : null;
+	return list ? list.map(n => prefix + '-' + n) : supported;
+}
+
 // Carriers the modem is using, from the quectel tools via cell_info:
 // [{ id: 'ngran-41', label: 'n41', primary: true, bw: 100 }, ...]
 function carriersInUse(info) {
@@ -167,6 +178,9 @@ return view.extend({
 		const mode = parseMode(this.modeSelect.value);
 		let bands;
 
+		if (mode && !has4g(mode) && !confirm(_('This network mode leaves out 4G. Most 5G networks are non-standalone: their 5G needs an LTE anchor, and without 4G the modem may find no service at all. Continue?')))
+			return Promise.resolve();
+
 		if (reset) {
 			bands = 'any';
 		}
@@ -180,7 +194,10 @@ return view.extend({
 
 			const allowedRats = new Set((mode?.allowed ?? '').split('|'));
 			const ratOf = { ngran: '5g', eutran: '4g', utran: '3g' };
-			const missing = [ ...allowedRats ].filter(r => r && !picked.some(b => ratOf[b.split('-')[0]] == r));
+			// With quectel-5g-tools the 3G bands are not shown and left as they
+			// are, so an allowed 3G mode has nothing to be missing.
+			const missing = [ ...allowedRats ].filter(r => r && !(this.lock && r == '3g') &&
+				!picked.some(b => ratOf[b.split('-')[0]] == r));
 
 			if (missing.length && !confirm(_('No bands are selected for allowed mode(s) %s. The modem may reject this or fail to register on them. Continue?').format(missing.join(', '))))
 				return Promise.resolve();
@@ -207,13 +224,20 @@ return view.extend({
 	},
 
 	renderBands(st) {
-		const current = new Set(st?.current_bands ?? []);
+		const lock = st?.band_lock;
+		this.lock = lock;
 		const supported = st?.supported_bands ?? [];
+		const current = new Set(lock
+			? RATS.flatMap(rat => lockedBands(lock, rat.prefix, supported.filter(b => b.startsWith(rat.prefix + '-'))))
+			: (st?.current_bands ?? []));
+
+		dom.content(this.lockBox, lock ? this.renderLockNote(lock) : '');
 
 		dom.content(this.bandBox, RATS.map(rat => {
 			const list = supported.filter(b => b.startsWith(rat.prefix + '-')).sort((a, b) => bandNum(a) - bandNum(b));
 
-			if (!list.length)
+			// quectel-5g-tools leaves 3G bands as they are
+			if (!list.length || (lock && rat.prefix == 'utran'))
 				return '';
 
 			const boxes = list.map(b => E('label', { 'data-band': b, 'style': 'display:inline-block;min-width:5.5em;margin:.15em 0' }, [
@@ -234,17 +258,39 @@ return view.extend({
 		}));
 
 		const cur = modeKey(parseMode(st?.current_modes));
+		// An LTE cell lock needs 4G: do not offer modes that leave it out.
+		const needs4g = !!lock?.lte_cells;
 
 		dom.content(this.modeSelect, (st?.supported_modes ?? []).map(str => {
 			const p = parseMode(str);
-			return p ? E('option', { 'value': str, 'selected': modeKey(p) == cur ? '' : null }, [ str ]) : '';
+			return p ? E('option', {
+				'value': str,
+				'selected': modeKey(p) == cur ? '' : null,
+				'disabled': (needs4g && !has4g(p)) ? '' : null
+			}, [ str ]) : '';
 		}));
+	},
+
+	renderLockNote(lock) {
+		const cells = [
+			...(lock.lte_cells ?? []).map(c => 'LTE %s'.format(c)),
+			...(lock.nr5g_cells ?? []).map(c => '5G NR %s'.format(c))
+		];
+
+		return E('div', { 'class': 'alert-message notice' }, [
+			E('p', [ _('Band locks are managed by quectel-5g-tools: they are kept in /etc/config/quectel and restored at every boot. 3G bands are left as they are.') ]),
+			cells.length ? E('p', [
+				_('Cell lock in force (EARFCN,PCI / PCI,ARFCN,SCS,band): '), E('code', [ cells.join(' · ') ]), ' ',
+				_('A band selection that leaves out the band of a locked cell is refused, and so are network modes without 4G.')
+			]) : ''
+		]);
 	},
 
 	render([ st, info ]) {
 		this.signalBox = E('div');
 		this.inUseBox = E('div');
 		this.bandBox = E('div');
+		this.lockBox = E('div');
 		this.modeSelect = E('select', { 'class': 'cbi-input-select' });
 		this.cellInfo = info;
 
@@ -268,6 +314,7 @@ return view.extend({
 				])
 			]),
 
+			this.lockBox,
 			this.bandBox,
 
 			E('div', { 'class': 'cbi-page-actions' }, [
