@@ -15,18 +15,39 @@ It adds a **Modem** menu to LuCI with four pages:
 Everything goes through **ModemManager** (`mmcli`), so it works with a standard
 `proto 'modemmanager'` cellular interface and does not compete with ModemManager for the modem.
 
+## Firmware
+
+This app is built and tested on **[vjt/openwrt-glinet-x3000](https://github.com/vjt/openwrt-glinet-x3000)**,
+an OpenWrt 25.12 build for the GL-X3000. Flash one of its
+[pre-built releases](https://github.com/vjt/openwrt-glinet-x3000/releases) (the `...-squashfs-sysupgrade.bin`)
+and this app works as-is. That image already has what this app relies on:
+
+- the kernel and PCIe fixes that make the RM520N-GL work on the mainline MHI driver;
+- ModemManager with the `wwan` cellular interface (`proto 'modemmanager'`);
+- [quectel-5g-tools](https://github.com/vjt/quectel-5g-tools), the Quectel AT helpers (`5g-info`, the `quectel`
+  Lua library, `5g-led-bars`), plus a ModemManager patch that leaves the modem's USB AT ports free for them.
+
+**Other OpenWrt 25.12 builds** for the X3000 might work, but you'll have to add the pieces of that firmware yourself:
+
+- **For the modem to appear at all:** its kernel patch adding the RM520N-GL's PCI ID, `pcie_port_pm=off`, and the
+  `/etc/hotplug.d/wwan/10-mhi-runtime-pm` script. See its
+  [x3000/README.md](https://github.com/vjt/openwrt-glinet-x3000/blob/openwrt-25.12/x3000/README.md) for what each fix does.
+- **For tower info, per-carrier signal and the full scan:** `quectel-5g-tools`, and the ModemManager `ignore-tty`
+  patch so ModemManager doesn't take `/dev/ttyUSB2`.
+
+Without the Quectel tools, SMS, SIM slots and band locking still work. Cell Info and the signal readings fall back to
+ModemManager, and the scan is unavailable.
+
+GL.iNet's own firmware (OpenWrt 21.02 with `opkg`) is not supported.
+
 ## Requirements
 
-- OpenWrt with LuCI. Tested on OpenWrt 25.12 (`mediatek/filogic`); older releases are untested.
+- OpenWrt 25.12 with LuCI (`apk` package manager); older releases are untested.
 - `modemmanager` with the modem on a `proto 'modemmanager'` interface (`luci-proto-modemmanager`).
 - `rpcd-mod-ucode` (installed with LuCI on current releases).
-
-**Optional: Quectel AT tools.** These are the `quectel` Lua library in `/usr/lib/lua/quectel`,
-its `5g-info` command and its `/etc/config/quectel`; they are not part of this package. When they
-are installed, Cell Info and Band Locking read the serving cell, carrier aggregation and per-carrier
-signal from the modem's AT port, which is more accurate than what ModemManager reports over MBIM.
-The full network scan needs them. Without them, those pages fall back to ModemManager's cell
-information and the scan is unavailable.
+- Optional: [quectel-5g-tools](https://github.com/vjt/quectel-5g-tools) (see above). When installed, Cell Info and
+  Band Locking read the serving cell, carrier aggregation and per-carrier signal from the modem's AT port, which is
+  more accurate than what ModemManager reports over MBIM.
 
 Tested with a GL-X3000 (RM520N-GL, firmware `RM520NGLAAR01A07M4G`, MBIM over PCIe) on AT&T and
 T-Mobile SIMs. Other ModemManager-supported modems should work for SMS, SIM slots and band locking;
@@ -219,6 +240,12 @@ locking and scanning need the write grant.
 - The full scan's extra columns are shown raw, since the `AT+QSCAN` output format varies between firmware versions.
 - Band labels for some 5G channels are ambiguous because band ranges overlap (for example n41, n38 and n7). The most
   likely US band is shown, marked with `*`; hover for the alternatives.
+
+## Credits
+
+The firmware this runs on, and the Quectel AT tools it uses, are by [vjt](https://github.com/vjt):
+[openwrt-glinet-x3000](https://github.com/vjt/openwrt-glinet-x3000) and
+[quectel-5g-tools](https://github.com/vjt/quectel-5g-tools).
 
 ## License
 
