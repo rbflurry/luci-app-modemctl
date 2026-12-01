@@ -194,7 +194,10 @@ return view.extend({
 
 			const allowedRats = new Set((mode?.allowed ?? '').split('|'));
 			const ratOf = { ngran: '5g', eutran: '4g', utran: '3g' };
-			const missing = [ ...allowedRats ].filter(r => r && !picked.some(b => ratOf[b.split('-')[0]] == r));
+			// With quectel-5g-tools the 3G bands are not shown and left as they
+			// are, so an allowed 3G mode has nothing to be missing.
+			const missing = [ ...allowedRats ].filter(r => r && !(this.lock && r == '3g') &&
+				!picked.some(b => ratOf[b.split('-')[0]] == r));
 
 			if (missing.length && !confirm(_('No bands are selected for allowed mode(s) %s. The modem may reject this or fail to register on them. Continue?').format(missing.join(', '))))
 				return Promise.resolve();
@@ -222,6 +225,7 @@ return view.extend({
 
 	renderBands(st) {
 		const lock = st?.band_lock;
+		this.lock = lock;
 		const supported = st?.supported_bands ?? [];
 		const current = new Set(lock
 			? RATS.flatMap(rat => lockedBands(lock, rat.prefix, supported.filter(b => b.startsWith(rat.prefix + '-'))))
