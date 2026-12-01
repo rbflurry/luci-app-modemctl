@@ -160,6 +160,10 @@ OpenWrt SDK.
 - **Bands in use now:** shows the primary and secondary carriers. Their checkboxes are outlined, so you can
   see what a lock would remove.
 - **Re-registering:** applying a lock makes the modem re-register, and the connection may drop for a few seconds.
+- **With quectel-5g-tools 1.11.0 or later** (older ones are ignored here): bands go through its `5g-lock --lte-bands= --nr-bands=`, so
+  the lock is kept in `/etc/config/quectel` and restored at every boot together with its cell lock. 3G bands
+  are left as they are. A selection that leaves out the band of a locked cell is refused, and so is a network
+  mode without 4G while an LTE cell lock is set. Without the tools, bands are set with mmcli directly.
 
 ### Cell Info
 
