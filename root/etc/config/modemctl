@@ -1,0 +1,16 @@
+
+config main 'main'
+	option gnb_bits '24'
+	option ttl_device 'wwan*'
+
+config slot 'slot1'
+	option apn ''
+	option ttl_enabled '0'
+	option ttl '65'
+	option hl '65'
+
+config slot 'slot2'
+	option apn ''
+	option ttl_enabled '0'
+	option ttl '65'
+	option hl '65'

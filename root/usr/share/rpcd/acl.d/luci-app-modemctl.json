@@ -1,0 +1,17 @@
+{
+	"luci-app-modemctl": {
+		"description": "Grant access to modem SMS, SIM slot, band, cell info and TTL control",
+		"read": {
+			"ubus": {
+				"modemctl": [ "status", "sms_list", "cell_info", "scan_result", "ttl_status" ]
+			},
+			"uci": [ "modemctl" ]
+		},
+		"write": {
+			"ubus": {
+				"modemctl": [ "sms_send", "sms_delete", "sim_switch", "bands_set", "scan_start" ]
+			},
+			"uci": [ "modemctl" ]
+		}
+	}
+}

@@ -1,0 +1,103 @@
+#!/bin/sh /etc/rc.common
+# luci-app-modemctl: write the TTL / hop-limit rule for the cellular
+# interface into the firewall4 mangle chain, using the settings of the
+# SIM slot that is currently active (/etc/config/modemctl, slot1/slot2).
+
+START=18
+USE_PROCD=1
+
+NFT_FILE=/usr/share/nftables.d/chain-pre/mangle_postrouting/10-modemctl-ttl.nft
+SLOT_FILE=/etc/modemctl/active_slot
+
+valid_hops() {
+	case "$1" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	[ "$1" -ge 1 ] && [ "$1" -le 255 ]
+}
+
+# Active SIM slot: ask ModemManager, remember the answer for boot time
+# (this runs before ModemManager is up), fall back to the remembered one.
+active_slot() {
+	local s=
+
+	command -v mmcli >/dev/null && \
+		s="$(mmcli -K -m any 2>/dev/null | sed -n 's/^modem\.generic\.primary-sim-slot[[:space:]]*:[[:space:]]*//p' | head -n1)"
+
+	case "$s" in
+		1|2)
+			if [ "$(cat "$SLOT_FILE" 2>/dev/null)" != "$s" ]; then
+				mkdir -p "${SLOT_FILE%/*}"
+				echo "$s" > "$SLOT_FILE"
+			fi
+			echo "$s"
+			return
+			;;
+	esac
+
+	s="$(cat "$SLOT_FILE" 2>/dev/null)"
+	case "$s" in
+		1|2) echo "$s" ;;
+		*) echo 1 ;;
+	esac
+}
+
+# Regenerate the rule file. Returns 0 if it changed.
+generate() {
+	local slot enabled ttl hl device tmp
+
+	slot="$(active_slot)"
+
+	config_load modemctl
+	config_get_bool enabled "slot$slot" ttl_enabled 0
+	config_get ttl "slot$slot" ttl 65
+	config_get hl "slot$slot" hl 65
+	config_get device main ttl_device 'wwan*'
+
+	case "$device" in
+		''|*[!A-Za-z0-9_.*+-]*) device='wwan*' ;;
+	esac
+
+	tmp="$NFT_FILE.tmp"
+	mkdir -p "${NFT_FILE%/*}"
+	: > "$tmp"
+
+	if [ "$enabled" = 1 ]; then
+		echo "# Managed by luci-app-modemctl (Modem > SIM Slots, slot $slot). Do not edit." >> "$tmp"
+		valid_hops "$ttl" && echo "oifname \"$device\" ip ttl set $ttl comment \"modemctl slot $slot: IPv4 TTL\"" >> "$tmp"
+		valid_hops "$hl" && echo "oifname \"$device\" ip6 hoplimit set $hl comment \"modemctl slot $slot: IPv6 hop limit\"" >> "$tmp"
+	fi
+
+	if [ -s "$tmp" ]; then
+		if [ -e "$NFT_FILE" ] && [ "$(cat "$tmp")" = "$(cat "$NFT_FILE")" ]; then
+			rm -f "$tmp"
+			return 1
+		fi
+		mv "$tmp" "$NFT_FILE"
+		return 0
+	fi
+
+	rm -f "$tmp"
+	[ -e "$NFT_FILE" ] || return 1
+	rm -f "$NFT_FILE"
+	return 0
+}
+
+fw_loaded() {
+	nft list table inet fw4 >/dev/null 2>&1
+}
+
+start_service() {
+	# At boot this runs before the firewall, which then picks the file up.
+	generate && fw_loaded && fw4 -q reload
+	return 0
+}
+
+reload_service() {
+	generate && fw_loaded && fw4 -q reload
+	return 0
+}
+
+service_triggers() {
+	procd_add_reload_trigger modemctl
+}

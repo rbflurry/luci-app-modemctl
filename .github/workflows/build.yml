@@ -1,0 +1,120 @@
+name: Build package
+
+# Builds luci-app-modemctl with the official OpenWrt SDK and, for version tags
+# (v1.2.0, ...), attaches the package to a GitHub release so routers can
+# download it directly. The package is architecture-independent, so one
+# build installs on any target running the same OpenWrt release series.
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+    inputs:
+      openwrt_release:
+        description: 'OpenWrt release directory on downloads.openwrt.org (e.g. 25.12-SNAPSHOT, 25.12.0, SNAPSHOT)'
+        default: '25.12-SNAPSHOT'
+
+permissions:
+  contents: write
+
+env:
+  OPENWRT_RELEASE: ${{ inputs.openwrt_release || '25.12-SNAPSHOT' }}
+  SDK_TARGET: x86/64
+  PKG: luci-app-modemctl
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          path: src
+
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gettext git \
+            libncurses-dev libssl-dev python3-setuptools python3-dev rsync swig unzip \
+            zlib1g-dev file wget zstd
+
+      - name: Download and verify the OpenWrt SDK
+        run: |
+          if [ "$OPENWRT_RELEASE" = SNAPSHOT ]; then
+            base="https://downloads.openwrt.org/snapshots/targets/$SDK_TARGET"
+          else
+            base="https://downloads.openwrt.org/releases/$OPENWRT_RELEASE/targets/$SDK_TARGET"
+          fi
+          name="$(curl -fsSL "$base/" | grep -oE 'openwrt-sdk-[^"<>/]+\.tar\.(zst|xz)' | head -n1)"
+          [ -n "$name" ] || { echo "No SDK found at $base/"; exit 1; }
+          echo "SDK: $base/$name"
+          curl -fsSLO "$base/$name"
+          curl -fsSL "$base/sha256sums" | grep -F "*$name" > sdk.sha256
+          sha256sum -c sdk.sha256
+          mkdir sdk
+          case "$name" in
+            *.zst) tar --use-compress-program=unzstd -xf "$name" -C sdk --strip-components=1 ;;
+            *) tar -xf "$name" -C sdk --strip-components=1 ;;
+          esac
+
+      - name: Set up feeds
+        working-directory: sdk
+        run: |
+          ./scripts/feeds update -a
+          # Dependencies only need to be known to the build system; nothing is compiled.
+          ./scripts/feeds install luci-base rpcd modemmanager
+
+      - name: Add the package
+        run: |
+          dest="sdk/package/$PKG"
+          mkdir -p "$dest"
+          cp -r src/Makefile src/htdocs src/root "$dest/"
+          # luci.mk copies file modes as they are in the checkout; commits made on
+          # Windows lose the executable bit, so set it here.
+          chmod 0755 "$dest/root/etc/init.d/modemctl" \
+            "$dest/root/etc/uci-defaults/90-luci-app-modemctl" \
+            "$dest"/root/usr/libexec/modemctl/*
+          find "$dest" -type f -exec sed -i 's/\r$//' {} +
+          # A tag like v1.2.0 sets the package version
+          case "$GITHUB_REF" in
+            refs/tags/v*) sed -i "s/^PKG_VERSION:=.*/PKG_VERSION:=${GITHUB_REF_NAME#v}/" "$dest/Makefile" ;;
+          esac
+          grep -E '^PKG_(VERSION|RELEASE)' "$dest/Makefile"
+
+      - name: Build
+        working-directory: sdk
+        run: |
+          echo "CONFIG_PACKAGE_$PKG=m" >> .config
+          make defconfig
+          make "package/$PKG/compile" -j"$(nproc)" V=s
+
+      - name: Collect the package
+        run: |
+          mkdir dist
+          find sdk/bin -type f \( -name "$PKG*.apk" -o -name "$PKG*.ipk" \) -exec cp {} dist/ \;
+          ls -l dist
+          f="$(ls dist | head -n1)"
+          [ -n "$f" ] || { echo "No package was built"; exit 1; }
+          # A fixed name, so releases/latest/download/<name> always works
+          cp "dist/$f" "dist/$PKG.${f##*.}"
+          (cd dist && sha256sum * > sha256sums)
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PKG }}-${{ env.OPENWRT_RELEASE }}
+          path: dist/*
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          body: |
+            Built with the OpenWrt ${{ env.OPENWRT_RELEASE }} SDK.
+
+            Install on the router:
+            ```sh
+            wget -O /tmp/luci-app-modemctl.apk https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/luci-app-modemctl.apk
+            apk add --allow-untrusted /tmp/luci-app-modemctl.apk
+            ```

@@ -1,0 +1,49 @@
+{
+	"admin/modem": {
+		"title": "Modem",
+		"order": 45,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-modemctl" ]
+		}
+	},
+
+	"admin/modem/sms": {
+		"title": "Text Messages",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "modemctl/sms"
+		}
+	},
+
+	"admin/modem/sim": {
+		"title": "SIM Slots",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "modemctl/sim"
+		}
+	},
+
+	"admin/modem/bands": {
+		"title": "Band Locking",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "modemctl/bands"
+		}
+	},
+
+	"admin/modem/cells": {
+		"title": "Cell Info",
+		"order": 35,
+		"action": {
+			"type": "view",
+			"path": "modemctl/cells"
+		}
+	}
+
+}

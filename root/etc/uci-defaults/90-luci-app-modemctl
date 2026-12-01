@@ -1,0 +1,26 @@
+#!/bin/sh
+# Bring an existing /etc/config/modemctl up to the current layout.
+
+touch /etc/config/modemctl
+
+uci -q get modemctl.main >/dev/null || uci set modemctl.main=main
+uci -q get modemctl.main.gnb_bits >/dev/null || uci set modemctl.main.gnb_bits='24'
+
+# TTL / hop limit used to be one global "ttl" section; it is now per SIM slot.
+old_enabled="$(uci -q get modemctl.ttl.enabled)"
+old_ttl="$(uci -q get modemctl.ttl.ttl)"
+old_hl="$(uci -q get modemctl.ttl.hl)"
+old_dev="$(uci -q get modemctl.ttl.device)"
+uci -q delete modemctl.ttl
+
+uci -q get modemctl.main.ttl_device >/dev/null || uci set modemctl.main.ttl_device="${old_dev:-wwan*}"
+
+for n in 1 2; do
+	uci -q get modemctl.slot$n >/dev/null || uci set modemctl.slot$n=slot
+	uci -q get modemctl.slot$n.ttl_enabled >/dev/null || uci set modemctl.slot$n.ttl_enabled="${old_enabled:-0}"
+	uci -q get modemctl.slot$n.ttl >/dev/null || uci set modemctl.slot$n.ttl="${old_ttl:-65}"
+	uci -q get modemctl.slot$n.hl >/dev/null || uci set modemctl.slot$n.hl="${old_hl:-65}"
+done
+
+uci commit modemctl
+exit 0
