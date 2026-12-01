@@ -142,6 +142,9 @@ OpenWrt SDK.
   switches the slot through ModemManager, waits for the modem to come back, applies that slot's APN and
   TTL settings, and brings the interface back up. Expect 20–90 seconds without cellular data. The log is
   shown on the page and saved in `/tmp/modemctl-sim-switch.log`.
+- **After the switch:** if ModemManager came back without the modem's band list (its reprobe can race the
+  modem restarting), the switch restarts ModemManager so band locking keeps working. With quectel-5g-tools
+  installed it re-applies the configured band and cell locks (`5g-cell-lock`): a switch drops the cell lock.
 - **Operator names:** many SIMs don't carry a provider name, and ModemManager only fully reads the active
   slot. The page shows the network operator for the active SIM, and remembers it per ICCID so the inactive
   slot shows the operator it had when it was last active.
