@@ -78,7 +78,7 @@ return view.extend({
 
 		dom.content(this.inUseBox, E('table', { 'class': 'table' }, E('tr', { 'class': 'tr' }, [
 			E('td', { 'class': 'td left', 'style': 'width:33%' }, _('Bands in use now')),
-			E('td', { 'class': 'td left' }, E('strong', text))
+			E('td', { 'class': 'td left' }, E('strong', [ text ]))
 		])));
 
 		this.highlight();
@@ -121,8 +121,8 @@ return view.extend({
 				.filter(v => v[1]).map(v => v[0] + ' ' + v[1]);
 
 			return E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td left', 'style': 'width:33%' }, name),
-				E('td', { 'class': 'td left' }, vals.length ? vals.join(' · ') : E('em', _('no signal readings reported for this carrier')))
+				E('td', { 'class': 'td left', 'style': 'width:33%' }, [ name ]),
+				E('td', { 'class': 'td left' }, [ vals.length ? vals.join(' · ') : E('em', _('no signal readings reported for this carrier')) ])
 			]);
 		});
 	},
@@ -138,17 +138,17 @@ return view.extend({
 			if (vals.length)
 				cells.push(E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left', 'style': 'width:33%' }, title),
-					E('td', { 'class': 'td left' }, vals.join(' · '))
+					E('td', { 'class': 'td left' }, [ vals.join(' · ') ])
 				]));
 		}
 
 		dom.content(this.signalBox, [
-			st?.error ? E('div', { 'class': 'alert-message warning' }, st.error) : '',
+			st?.error ? E('div', { 'class': 'alert-message warning' }, [ st.error ]) : '',
 			E('table', { 'class': 'table' }, [
 				E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left', 'style': 'width:33%' }, _('Network')),
-					E('td', { 'class': 'td left' }, '%s · %s · %s%%'.format(
-						st?.operator ?? '-', (st?.access_tech ?? []).join(', ') || '-', st?.signal_quality ?? 0))
+					E('td', { 'class': 'td left' }, [ '%s · %s · %s%%'.format(
+						st?.operator ?? '-', (st?.access_tech ?? []).join(', ') || '-', st?.signal_quality ?? 0) ])
 				]),
 				...cells
 			])
@@ -190,7 +190,7 @@ return view.extend({
 
 		return callBandsSet(bands, mode?.allowed ?? '', mode?.preferred ?? '').then(r => {
 			if (r?.error) {
-				ui.addNotification(null, E('p', r.error), 'error');
+				ui.addNotification(null, E('p', [ r.error ]), 'error');
 				return;
 			}
 
@@ -237,7 +237,7 @@ return view.extend({
 
 		dom.content(this.modeSelect, (st?.supported_modes ?? []).map(str => {
 			const p = parseMode(str);
-			return p ? E('option', { 'value': str, 'selected': modeKey(p) == cur ? '' : null }, str) : '';
+			return p ? E('option', { 'value': str, 'selected': modeKey(p) == cur ? '' : null }, [ str ]) : '';
 		}));
 	},
 
