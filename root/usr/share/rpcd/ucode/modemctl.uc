@@ -456,9 +456,11 @@ const methods = {
 			let m = modem_path();
 
 			if (m) {
-				let t = modem_info(m)?.['3gpp'] ?? {};
+				let mi = modem_info(m);
+				let t = mi?.['3gpp'] ?? {};
 				res.operator = v(t['operator-name']);
 				res.operator_code = v(t['operator-code']);
+				res.current_bands = arr(mi?.generic?.['current-bands']);
 				res.cells = map(arr(mmj('-m', m, '--get-cell-info')?.modem?.generic?.['cell-info']), parse_mm_cell);
 			}
 

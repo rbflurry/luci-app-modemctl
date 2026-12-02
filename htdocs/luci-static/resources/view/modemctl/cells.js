@@ -39,8 +39,29 @@ function lteBand(earfcn) {
 	return b ? { bands: [ 'B' + b[0] ], mhz: b[3] + 0.1 * (earfcn - b[1]) } : { bands: [], mhz: null };
 }
 
+// Set by renderLive() from the cell info: the network's MCC and the bands the
+// modem has enabled (ModemManager names, e.g. 'ngran-78'). Used to pick a
+// label when a channel falls in more than one band.
+const ctx = { mcc: null, bands: new Set() };
+
+// The 3.5 GHz bands overlap: n77 contains n78, and both contain n48. n48
+// (CBRS) is US-only and US carriers use n77; elsewhere n78 is the common one.
+// The narrowest band is not a safe pick: 3600 MHz on an n78 network falls
+// inside n48 as well.
+function regionRank(band) {
+	const us = +ctx.mcc >= 310 && +ctx.mcc <= 316;
+	const rank = us ? { 48: 0, 77: 1, 78: 2 } : { 78: 0, 77: 1, 48: 2 };
+	return rank[band] ?? 0;
+}
+
+// Candidate bands for a channel, best guess first: bands the modem has
+// enabled, then the regional preference, then table order.
 function nrBand(arfcn) {
-	const bands = NR_BANDS.filter(r => arfcn >= r[1] && arfcn <= r[2]).map(r => 'n' + r[0]);
+	const bands = NR_BANDS.map((r, i) => ({ band: r[0], i, lo: r[1], hi: r[2] }))
+		.filter(r => arfcn >= r.lo && arfcn <= r.hi)
+		.map(r => Object.assign(r, { off: ctx.bands.has('ngran-' + r.band) ? 0 : 1, reg: regionRank(r.band) }))
+		.sort((a, b) => (ctx.bands.size ? a.off - b.off : 0) || a.reg - b.reg || a.i - b.i)
+		.map(r => 'n' + r.band);
 	const mhz = arfcn < 600000 ? arfcn * 0.005 : 3000 + (arfcn - 600000) * 0.015;
 	return { bands, mhz };
 }
@@ -59,6 +80,20 @@ function bandLabel(rat, band, ch) {
 	return info.bands.length > 1
 		? E('span', { 'title': _('Channel is shared by %s').format(info.bands.join(', ')) }, info.bands[0] + '*')
 		: info.bands[0];
+}
+
+// The modem's AT data carries MCC/MNC as numbers, so '001'/'01' arrive as
+// 1/1. Restore the zeros: take the operator code's MNC when it is the same
+// network, else pad to the operator's MNC length (same country) or 2 digits.
+function fmtNetwork(mcc, mnc, ids) {
+	if (mcc == null || mcc === '' || mnc == null || mnc === '') return null;
+	mcc = String(mcc).padStart(3, '0');
+	mnc = String(mnc);
+	if (mcc == ids?.mcc && ids?.mnc != null) {
+		if (+mnc == +ids.mnc) mnc = ids.mnc;
+		else mnc = mnc.padStart(ids.mnc.length, '0');
+	}
+	return { mcc, mnc: mnc.padStart(2, '0') };
 }
 
 function fmtMHz(v) {
@@ -161,7 +196,8 @@ return view.extend({
 		const nr = /^(nr|5g|nr5g|5gnr)$/i.test(rat);
 		const ci = hexToInt(cell.cell_id ?? cell.ci);
 		const tac = hexToInt(cell.tac);
-		const mcc = cell.mcc ?? ids.mcc, mnc = cell.mnc ?? ids.mnc;
+		const net = fmtNetwork(cell.mcc ?? ids.mcc, cell.mnc ?? ids.mnc, ids);
+		const mcc = net?.mcc, mnc = net?.mnc;
 		let tower = null, sector = null, towerLabel, sectorLabel;
 
 		if (ci != null) {
@@ -221,6 +257,11 @@ return view.extend({
 		const ids = this.mccMnc(info);
 		const q = info?.quectel;
 		const parts = [];
+
+		// Used by renderScan() and by nrBand() to pick band labels
+		this.ids = ids;
+		ctx.mcc = ids.mcc;
+		ctx.bands = new Set(info?.current_bands ?? []);
 
 		if (info?.error)
 			parts.push(E('div', { 'class': 'alert-message warning' }, [ info.error ]));
@@ -347,7 +388,7 @@ return view.extend({
 
 			parts.push(table([ _('Radio'), _('Operator'), _('Network'), _('Band'), _('Channel'), _('Frequency'), _('PCI'), _('RSRP'), _('RSRQ'), _('Other fields') ],
 				cells.map(c => E('tr', { 'class': 'tr', 'title': c.raw }, [
-					td(c.rat == 'NR5G' ? '5G NR' : 'LTE'), td(c.operator), td('%s-%s'.format(c.mcc, c.mnc)),
+					td(c.rat == 'NR5G' ? '5G NR' : 'LTE'), td(c.operator), td((n => n ? '%s-%s'.format(n.mcc, n.mnc) : '-')(fmtNetwork(c.mcc, c.mnc, this.ids))),
 					td(bandLabel(c.rat, null, c.channel)), td(c.channel), td(fmtMHz(c.mhz)), td(c.pci),
 					td(sig(c.rsrp, 'dBm')), td(sig(c.rsrq, 'dB')), td(E('small', [ c.extra || '-' ]))
 				]))));
