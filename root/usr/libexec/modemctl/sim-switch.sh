@@ -27,10 +27,12 @@ modem_bands() {
 }
 
 # Wait for ModemManager to export the modem again, under a new D-Bus
-# path, and set M2 to it. Returns non-zero if it does not come back.
+# path, and set M2 to it and M2_STATE to its state. Returns non-zero if
+# it does not come back.
 wait_modem() {
 	local n=0 ST
 	M2=
+	M2_STATE=
 	while [ $n -lt 120 ]; do
 		sleep 3
 		n=$((n + 3))
@@ -40,12 +42,15 @@ wait_modem() {
 		case "$ST" in
 			disabled|enabling|enabled|searching|registered|connecting|connected)
 				log "modem $M2 is $ST"
+				M2_STATE="$ST"
 				return 0 ;;
 			locked)
 				log "modem $M2 is locked: the SIM in slot $SLOT needs a PIN; unlock it before connecting"
+				M2_STATE="$ST"
 				return 0 ;;
 			failed)
 				log "modem $M2 failed: $(mmcli -K -m "$M2" | sed -n 's/^modem\.generic\.state-failed-reason[[:space:]]*:[[:space:]]*//p') (is there a SIM in slot $SLOT?)"
+				M2_STATE="$ST"
 				return 0 ;;
 		esac
 	done
@@ -88,11 +93,17 @@ if wait_modem; then
 	# modem's band list, and nothing reloads it: band locking stays
 	# broken until ModemManager restarts. Seen on a Quectel RM520N-GL,
 	# once in two switches.
-	if [ -z "$(modem_bands "$M2")" ] || [ "$(modem_bands "$M2")" = 0 ]; then
-		log "ModemManager did not load the modem's bands; restarting it"
-		/etc/init.d/modemmanager restart
-		wait_modem
-	fi
+	# Only for a modem that came back usable: in "locked" or "failed"
+	# (no SIM, SIM PIN) an empty band list is not evidence of that race,
+	# and a restart fixes neither state. The next switch reprobes anyway.
+	case "$M2_STATE" in
+		disabled|enabling|enabled|searching|registered|connecting|connected)
+			if [ -z "$(modem_bands "$M2")" ] || [ "$(modem_bands "$M2")" = 0 ]; then
+				log "ModemManager did not load the modem's bands; restarting it"
+				/etc/init.d/modemmanager restart
+				wait_modem
+			fi ;;
+	esac
 fi
 
 APN="$(uci -q get modemctl.slot$SLOT.apn)"
@@ -123,11 +134,18 @@ done
 
 # A SIM switch also drops the modem's cell lock (Quectel AT+QNWLOCK).
 # quectel-5g-tools re-applies its band and cell locks at boot through
-# 5g-cell-lock: run it now too. It waits for the AT port, which is mute
-# for a minute or two after a switch, and clears a cell lock that leaves
-# the modem without service.
-if [ -x /etc/init.d/5g-cell-lock ] && /etc/init.d/5g-cell-lock enabled; then
-	log "re-applying quectel-5g-tools band and cell locks (5g-cell-lock)"
+# 5g-cell-lock: run it now too, when it has locks to apply (the same test
+# as its start_service). It waits lock_boot_wait for the AT port, which is
+# mute for a minute or two after a switch, then applies them and clears a
+# cell lock that leaves the modem without service.
+if [ -x /etc/init.d/5g-cell-lock ] && /etc/init.d/5g-cell-lock enabled &&
+   [ "$(uci -q get quectel.modem.lock_at_boot)" != 0 ] &&
+   { [ -n "$(uci -q get quectel.modem.lte_cells)" ] ||
+     [ -n "$(uci -q get quectel.modem.nr5g_cells)" ] ||
+     [ -n "$(uci -q get quectel.modem.lte_bands)" ] ||
+     [ -n "$(uci -q get quectel.modem.nr5g_bands)" ]; }; then
+	WAIT="$(uci -q get quectel.modem.lock_boot_wait || echo 150)"
+	log "quectel-5g-tools will re-apply its band and cell locks in about ${WAIT}s (5g-cell-lock; logread -e 5g-lock)"
 	/etc/init.d/5g-cell-lock restart
 fi
 
