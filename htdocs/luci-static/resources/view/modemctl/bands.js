@@ -278,13 +278,22 @@ return view.extend({
 			...(lock.nr5g_cells ?? []).map(c => '5G NR %s'.format(c))
 		];
 
-		return E('div', { 'class': 'alert-message notice' }, [
-			E('p', [ _('Band locks are managed by quectel-5g-tools: they are kept in /etc/config/quectel and restored at every boot. 3G bands are left as they are.') ]),
-			cells.length ? E('p', [
-				_('Cell lock in force (EARFCN,PCI / PCI,ARFCN,SCS,band): '), E('code', [ cells.join(' · ') ]), ' ',
-				_('A band selection that leaves out the band of a locked cell is refused, and so are network modes without 4G.')
+		// What UCI holds, not what the modem has: quectel-5g-tools applies a
+		// cell lock only on its operator's SIM, and rolls back one that leaves
+		// the modem without service.
+		return [
+			E('div', { 'class': 'alert-message notice' }, [
+				E('p', [ _('Band locks are managed by quectel-5g-tools: they are kept in /etc/config/quectel and restored at every boot. 3G bands are left as they are.') ]),
+				cells.length ? E('p', [
+					lock.operator ? _('Cell lock configured (for operator %s): ').format(lock.operator) : _('Cell lock configured: '),
+					E('code', [ cells.join(' · ') ]), ' (EARFCN,PCI / PCI,ARFCN,SCS,band). ',
+					_('A band selection that leaves out the band of a locked cell is refused, and so are network modes without 4G.')
+				]) : ''
+			]),
+			lock.failed ? E('div', { 'class': 'alert-message warning' }, [
+				E('p', [ _('A cell lock was rolled back because it left the modem without service: see %s and %s.').format('logread -e 5g-lock', '/etc/5g-cell-lock.failed') ])
 			]) : ''
-		]);
+		];
 	},
 
 	render([ st, info ]) {

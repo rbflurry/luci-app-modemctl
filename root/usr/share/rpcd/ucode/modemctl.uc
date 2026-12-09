@@ -26,6 +26,9 @@ const QUECTEL_INFO = '/usr/bin/5g-info';
 // they live in /etc/config/quectel and are restored at boot with its cell
 // locks, and a band list that leaves a locked cell out is refused.
 const LOCK_TOOL = '/usr/bin/5g-lock';
+// Written by 5g-lock when a cell lock left the modem without service and
+// was rolled back.
+const LOCK_FAILED = '/etc/5g-cell-lock.failed';
 const TTL_FILE = '/usr/share/nftables.d/chain-pre/mangle_postrouting/10-modemctl-ttl.nft';
 const SLOT_FILE = '/etc/modemctl/active_slot';
 const INIT_SCRIPT = '/etc/init.d/modemctl';
@@ -263,21 +266,45 @@ function uci_list(c, option) {
 	return (type(v) == 'array') ? v : [ v ];
 }
 
+// Whether LOCK_TOOL takes --lte-bands, by the file it was read from. The
+// status call is polled every 5 s: the file is read again only when it
+// changes, for instance after an upgrade.
+let lock_tool_seen = null;
+
+function lock_tool_usable() {
+	let st = stat(LOCK_TOOL);
+
+	if (!st || !access(LOCK_TOOL, 'x'))
+		return false;
+
+	let key = `${st.inode}:${st.size}:${st.mtime}`;
+
+	if (lock_tool_seen?.key != key)
+		lock_tool_seen = { key, ok: index(readfile(LOCK_TOOL) ?? '', '--lte-bands') >= 0 };
+
+	return lock_tool_seen.ok;
+}
+
 // Band and cell locks as quectel-5g-tools keeps them, or null without it.
-// A null band list means every band of that RAT.
+// A null band list means every band of that RAT. operator is the one the
+// cell lock is applied on (quectel-5g-tools 1.12.0 and later), failed says
+// that a cell lock was rolled back.
 function band_lock() {
 	// 5g-lock before 1.11.0 set bands over AT and has no --lte-bands: leave
 	// bands to mmcli then, as without the tools.
-	if (!access(LOCK_TOOL, 'x') || index(readfile(LOCK_TOOL) ?? '', '--lte-bands') < 0)
+	if (!lock_tool_usable())
 		return null;
 
 	let c = cursor();
+	let op = c.get('quectel', 'modem', 'cell_lock_operator');
 
 	return {
 		lte_bands: uci_list(c, 'lte_bands'),
 		nr5g_bands: uci_list(c, 'nr5g_bands'),
 		lte_cells: uci_list(c, 'lte_cells'),
-		nr5g_cells: uci_list(c, 'nr5g_cells')
+		nr5g_cells: uci_list(c, 'nr5g_cells'),
+		operator: (type(op) == 'string' && op != '') ? op : null,
+		failed: access(LOCK_FAILED) == true
 	};
 }
 
@@ -305,10 +332,12 @@ function lock_tool_bands(bands, supported) {
 			push(picked[m[1] == 'eutran' ? 'lte' : 'nr'], m[2]);
 		}
 
-		if (!length(picked.lte))
+		// A RAT the modem has no bands of stays 'all', which 5g-lock maps
+		// to no bands.
+		if (length(all.lte) && !length(picked.lte))
 			return { error: 'Select at least one LTE band. To stop using LTE, change the network mode instead.' };
 
-		if (!length(picked.nr))
+		if (length(all.nr) && !length(picked.nr))
 			return { error: 'Select at least one 5G NR band. To stop using 5G, change the network mode instead.' };
 
 		for (let rat in [ 'lte', 'nr' ])
