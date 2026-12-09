@@ -34,13 +34,6 @@ function has4g(mode) {
 	return (mode?.allowed ?? '').split('|').includes('4g');
 }
 
-// quectel-5g-tools keeps band locks in /etc/config/quectel; a null list
-// means every band of that RAT.
-function lockedBands(lock, prefix, supported) {
-	const list = prefix == 'eutran' ? lock.lte_bands : prefix == 'ngran' ? lock.nr5g_bands : null;
-	return list ? list.map(n => prefix + '-' + n) : supported;
-}
-
 // Carriers the modem is using, from the quectel tools via cell_info:
 // [{ id: 'ngran-41', label: 'n41', primary: true, bw: 100 }, ...]
 function carriersInUse(info) {
@@ -178,7 +171,10 @@ return view.extend({
 		const mode = parseMode(this.modeSelect.value);
 		let bands;
 
-		if (mode && !has4g(mode) && !confirm(_('This network mode leaves out 4G. Most 5G networks are non-standalone: their 5G needs an LTE anchor, and without 4G the modem may find no service at all. Continue?')))
+		// Asked when the mode changes to one without 4G, not on every Apply:
+		// 5G-only is a normal setup where the operator runs standalone 5G.
+		if (mode && !has4g(mode) && modeKey(mode) != this.curMode &&
+		    !confirm(_('This network mode leaves out 4G. If your operator only offers non-standalone 5G, its 5G needs a 4G anchor and the modem will find no service. Continue?')))
 			return Promise.resolve();
 
 		if (reset) {
@@ -212,7 +208,9 @@ return view.extend({
 			}
 
 			ui.addNotification(null, E('p', reset
-				? _('All bands enabled. The modem is re-registering.')
+				? (this.lock
+					? _('All LTE and 5G NR bands enabled; 3G bands were left as they are. The modem is re-registering.')
+					: _('All bands enabled. The modem is re-registering.'))
 				: _('Band lock applied. The modem is re-registering; the connection may drop for a few seconds.')), 'info');
 
 			return callStatus().then(st => {
@@ -227,9 +225,11 @@ return view.extend({
 		const lock = st?.band_lock;
 		this.lock = lock;
 		const supported = st?.supported_bands ?? [];
-		const current = new Set(lock
-			? RATS.flatMap(rat => lockedBands(lock, rat.prefix, supported.filter(b => b.startsWith(rat.prefix + '-'))))
-			: (st?.current_bands ?? []));
+		// The modem's bands, with or without quectel-5g-tools: its saved lists
+		// differ from them only when something else changed the bands (stock
+		// firmware, mmcli or AT by hand), and then the modem is right. Apply
+		// stores what is shown.
+		const current = new Set(st?.current_bands ?? []);
 
 		dom.content(this.lockBox, lock ? this.renderLockNote(lock) : '');
 
@@ -258,6 +258,7 @@ return view.extend({
 		}));
 
 		const cur = modeKey(parseMode(st?.current_modes));
+		this.curMode = cur;
 		// An LTE cell lock needs 4G: do not offer modes that leave it out.
 		const needs4g = !!lock?.lte_cells;
 
