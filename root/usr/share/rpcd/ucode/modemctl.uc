@@ -7,6 +7,7 @@
 'use strict';
 
 import { popen, writefile, unlink, access, readfile, mkdir, glob, stat } from 'fs';
+import { cursor } from 'uci';
 
 const HELPER = '/usr/libexec/modemctl/sim-switch.sh';
 const SWITCH_PID = '/var/run/modemctl-sim-switch.pid';
@@ -21,6 +22,13 @@ const SCAN_OUT = '/tmp/modemctl-scan.out';
 const SCAN_LOG = '/tmp/modemctl-scan.log';
 
 const QUECTEL_INFO = '/usr/bin/5g-info';
+// quectel-5g-tools' lock tool: when installed, band locks go through it, so
+// they live in /etc/config/quectel and are restored at boot with its cell
+// locks, and a band list that leaves a locked cell out is refused.
+const LOCK_TOOL = '/usr/bin/5g-lock';
+// Written by 5g-lock when a cell lock left the modem without service and
+// was rolled back.
+const LOCK_FAILED = '/etc/5g-cell-lock.failed';
 const TTL_FILE = '/usr/share/nftables.d/chain-pre/mangle_postrouting/10-modemctl-ttl.nft';
 const SLOT_FILE = '/etc/modemctl/active_slot';
 const INIT_SCRIPT = '/etc/init.d/modemctl';
@@ -251,6 +259,105 @@ function ttl_status() {
 	};
 }
 
+function uci_list(c, option) {
+	let v = c.get('quectel', 'modem', option);
+	if (v == null || v == '')
+		return null;
+	return (type(v) == 'array') ? v : [ v ];
+}
+
+// Whether LOCK_TOOL takes --lte-bands, by the file it was read from. The
+// status call is polled every 5 s: the file is read again only when it
+// changes, for instance after an upgrade.
+let lock_tool_seen = null;
+
+function lock_tool_usable() {
+	let st = stat(LOCK_TOOL);
+
+	if (!st || !access(LOCK_TOOL, 'x'))
+		return false;
+
+	let key = `${st.inode}:${st.size}:${st.mtime}`;
+
+	if (lock_tool_seen?.key != key)
+		lock_tool_seen = { key, ok: index(readfile(LOCK_TOOL) ?? '', '--lte-bands') >= 0 };
+
+	return lock_tool_seen.ok;
+}
+
+// Band and cell locks as quectel-5g-tools keeps them, or null without it.
+// A null band list means every band of that RAT. operator is the one the
+// cell lock is applied on (quectel-5g-tools 1.12.0 and later), failed says
+// that a cell lock was rolled back.
+function band_lock() {
+	// 5g-lock before 1.11.0 set bands over AT and has no --lte-bands: leave
+	// bands to mmcli then, as without the tools.
+	if (!lock_tool_usable())
+		return null;
+
+	let c = cursor();
+	let op = c.get('quectel', 'modem', 'cell_lock_operator');
+
+	return {
+		lte_bands: uci_list(c, 'lte_bands'),
+		nr5g_bands: uci_list(c, 'nr5g_bands'),
+		lte_cells: uci_list(c, 'lte_cells'),
+		nr5g_cells: uci_list(c, 'nr5g_cells'),
+		operator: (type(op) == 'string' && op != '') ? op : null,
+		failed: access(LOCK_FAILED) == true
+	};
+}
+
+// Hand a band selection to 5g-lock. It sets the bands through ModemManager,
+// stores them in UCI, and refuses a list that leaves a locked cell out.
+function lock_tool_bands(bands, supported) {
+	let arg = { lte: 'all', nr: 'all' };
+
+	if (bands != 'any') {
+		let picked = { lte: [], nr: [] };
+		let all = { lte: [], nr: [] };
+
+		for (let b in supported) {
+			let m = match(b, /^(eutran|ngran)-([0-9]+)$/);
+			if (m)
+				push(all[m[1] == 'eutran' ? 'lte' : 'nr'], m[2]);
+		}
+
+		for (let b in split(bands, '|')) {
+			let m = match(b, /^(eutran|ngran)-([0-9]+)$/);
+
+			if (!m)
+				return { error: `Band "${b}" is not managed here: quectel-5g-tools leaves 3G bands as they are` };
+
+			push(picked[m[1] == 'eutran' ? 'lte' : 'nr'], m[2]);
+		}
+
+		// A RAT the modem has no bands of stays 'all', which 5g-lock maps
+		// to no bands.
+		if (length(all.lte) && !length(picked.lte))
+			return { error: 'Select at least one LTE band. To stop using LTE, change the network mode instead.' };
+
+		if (length(all.nr) && !length(picked.nr))
+			return { error: 'Select at least one 5G NR band. To stop using 5G, change the network mode instead.' };
+
+		for (let rat in [ 'lte', 'nr' ])
+			if (length(picked[rat]) < length(all[rat]))
+				arg[rat] = join(',', picked[rat]);
+	}
+
+	let p = popen(`${LOCK_TOOL} ${q('--lte-bands=' + arg.lte)} ${q('--nr-bands=' + arg.nr)} 2>&1`, 'r');
+	if (!p)
+		return { error: `Cannot run ${LOCK_TOOL}` };
+
+	let out = trim(p.read('all') ?? '');
+	let rc = p.close();
+
+	if (rc != 0)
+		return { error: replace(out, /^Error: /, '') || `${LOCK_TOOL} failed` };
+
+	return { ok: true, output: out };
+}
+
 function no_modem() {
 	return { error: 'No modem found. Is ModemManager running and the modem detected (mmcli -L)?' };
 }
@@ -331,6 +438,7 @@ const methods = {
 				supported_modes: arr(g['supported-modes']),
 				current_bands: arr(g['current-bands']),
 				supported_bands: arr(g['supported-bands']),
+				band_lock: band_lock(),
 				signal: signal_info(m)
 			};
 		}
@@ -547,6 +655,22 @@ const methods = {
 			}
 
 			let out = [];
+			let lock = band_lock();
+
+			// Without 4G an LTE cell lock has nothing to camp on.
+			if (lock?.lte_cells && allowed != '' && index(split(allowed, '|'), '4g') < 0)
+				return { error: 'An LTE cell lock is configured (quectel-5g-tools): a network mode without 4G would leave it nothing to camp on. Clear the cell lock first.' };
+
+			// Bands first: if 5g-lock refuses them, the modes stay as they are.
+			if (lock && bands != '') {
+				let r = lock_tool_bands(bands, supported);
+
+				if (r.error)
+					return r;
+
+				push(out, r.output);
+				bands = '';
+			}
 
 			if (allowed != '') {
 				let modes = split(allowed, '|');

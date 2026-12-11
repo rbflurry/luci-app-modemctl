@@ -30,6 +30,10 @@ function bandNum(b) {
 	return +b.split('-')[1];
 }
 
+function has4g(mode) {
+	return (mode?.allowed ?? '').split('|').includes('4g');
+}
+
 // Carriers the modem is using, from the quectel tools via cell_info:
 // [{ id: 'ngran-41', label: 'n41', primary: true, bw: 100 }, ...]
 function carriersInUse(info) {
@@ -167,6 +171,12 @@ return view.extend({
 		const mode = parseMode(this.modeSelect.value);
 		let bands;
 
+		// Asked when the mode changes to one without 4G, not on every Apply:
+		// 5G-only is a normal setup where the operator runs standalone 5G.
+		if (mode && !has4g(mode) && modeKey(mode) != this.curMode &&
+		    !confirm(_('This network mode leaves out 4G. If your operator only offers non-standalone 5G, its 5G needs a 4G anchor and the modem will find no service. Continue?')))
+			return Promise.resolve();
+
 		if (reset) {
 			bands = 'any';
 		}
@@ -180,7 +190,10 @@ return view.extend({
 
 			const allowedRats = new Set((mode?.allowed ?? '').split('|'));
 			const ratOf = { ngran: '5g', eutran: '4g', utran: '3g' };
-			const missing = [ ...allowedRats ].filter(r => r && !picked.some(b => ratOf[b.split('-')[0]] == r));
+			// With quectel-5g-tools the 3G bands are not shown and left as they
+			// are, so an allowed 3G mode has nothing to be missing.
+			const missing = [ ...allowedRats ].filter(r => r && !(this.lock && r == '3g') &&
+				!picked.some(b => ratOf[b.split('-')[0]] == r));
 
 			if (missing.length && !confirm(_('No bands are selected for allowed mode(s) %s. The modem may reject this or fail to register on them. Continue?').format(missing.join(', '))))
 				return Promise.resolve();
@@ -195,7 +208,9 @@ return view.extend({
 			}
 
 			ui.addNotification(null, E('p', reset
-				? _('All bands enabled. The modem is re-registering.')
+				? (this.lock
+					? _('All LTE and 5G NR bands enabled; 3G bands were left as they are. The modem is re-registering.')
+					: _('All bands enabled. The modem is re-registering.'))
 				: _('Band lock applied. The modem is re-registering; the connection may drop for a few seconds.')), 'info');
 
 			return callStatus().then(st => {
@@ -207,13 +222,22 @@ return view.extend({
 	},
 
 	renderBands(st) {
-		const current = new Set(st?.current_bands ?? []);
+		const lock = st?.band_lock;
+		this.lock = lock;
 		const supported = st?.supported_bands ?? [];
+		// The modem's bands, with or without quectel-5g-tools: its saved lists
+		// differ from them only when something else changed the bands (stock
+		// firmware, mmcli or AT by hand), and then the modem is right. Apply
+		// stores what is shown.
+		const current = new Set(st?.current_bands ?? []);
+
+		dom.content(this.lockBox, lock ? this.renderLockNote(lock) : '');
 
 		dom.content(this.bandBox, RATS.map(rat => {
 			const list = supported.filter(b => b.startsWith(rat.prefix + '-')).sort((a, b) => bandNum(a) - bandNum(b));
 
-			if (!list.length)
+			// quectel-5g-tools leaves 3G bands as they are
+			if (!list.length || (lock && rat.prefix == 'utran'))
 				return '';
 
 			const boxes = list.map(b => E('label', { 'data-band': b, 'style': 'display:inline-block;min-width:5.5em;margin:.15em 0' }, [
@@ -234,17 +258,49 @@ return view.extend({
 		}));
 
 		const cur = modeKey(parseMode(st?.current_modes));
+		this.curMode = cur;
+		// An LTE cell lock needs 4G: do not offer modes that leave it out.
+		const needs4g = !!lock?.lte_cells;
 
 		dom.content(this.modeSelect, (st?.supported_modes ?? []).map(str => {
 			const p = parseMode(str);
-			return p ? E('option', { 'value': str, 'selected': modeKey(p) == cur ? '' : null }, [ str ]) : '';
+			return p ? E('option', {
+				'value': str,
+				'selected': modeKey(p) == cur ? '' : null,
+				'disabled': (needs4g && !has4g(p)) ? '' : null
+			}, [ str ]) : '';
 		}));
+	},
+
+	renderLockNote(lock) {
+		const cells = [
+			...(lock.lte_cells ?? []).map(c => 'LTE %s'.format(c)),
+			...(lock.nr5g_cells ?? []).map(c => '5G NR %s'.format(c))
+		];
+
+		// What UCI holds, not what the modem has: quectel-5g-tools applies a
+		// cell lock only on its operator's SIM, and rolls back one that leaves
+		// the modem without service.
+		return [
+			E('div', { 'class': 'alert-message notice' }, [
+				E('p', [ _('Band locks are managed by quectel-5g-tools: they are kept in /etc/config/quectel and restored at every boot. 3G bands are left as they are.') ]),
+				cells.length ? E('p', [
+					lock.operator ? _('Cell lock configured (for operator %s): ').format(lock.operator) : _('Cell lock configured: '),
+					E('code', [ cells.join(' · ') ]), ' (EARFCN,PCI / PCI,ARFCN,SCS,band). ',
+					_('A band selection that leaves out the band of a locked cell is refused, and so are network modes without 4G.')
+				]) : ''
+			]),
+			lock.failed ? E('div', { 'class': 'alert-message warning' }, [
+				E('p', [ _('A cell lock was rolled back because it left the modem without service: see %s and %s.').format('logread -e 5g-lock', '/etc/5g-cell-lock.failed') ])
+			]) : ''
+		];
 	},
 
 	render([ st, info ]) {
 		this.signalBox = E('div');
 		this.inUseBox = E('div');
 		this.bandBox = E('div');
+		this.lockBox = E('div');
 		this.modeSelect = E('select', { 'class': 'cbi-input-select' });
 		this.cellInfo = info;
 
@@ -268,6 +324,7 @@ return view.extend({
 				])
 			]),
 
+			this.lockBox,
 			this.bandBox,
 
 			E('div', { 'class': 'cbi-page-actions' }, [

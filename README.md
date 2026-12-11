@@ -142,6 +142,11 @@ OpenWrt SDK.
   switches the slot through ModemManager, waits for the modem to come back, applies that slot's APN and
   TTL settings, and brings the interface back up. Expect 20–90 seconds without cellular data. The log is
   shown on the page and saved in `/tmp/modemctl-sim-switch.log`.
+- **After the switch:** if the modem came back usable but ModemManager without its band list (the reprobe can
+  race the modem restarting), the switch restarts ModemManager so band locking keeps working. With
+  quectel-5g-tools installed and a lock saved, `5g-cell-lock` re-applies the band and cell locks about
+  `lock_boot_wait` (150 s) later: a switch drops the cell lock. The locks belong to the modem, not to a SIM:
+  see Band Locking.
 - **Operator names:** many SIMs don't carry a provider name, and ModemManager only fully reads the active
   slot. The page shows the network operator for the active SIM, and remembers it per ICCID so the inactive
   slot shows the operator it had when it was last active.
@@ -160,6 +165,17 @@ OpenWrt SDK.
 - **Bands in use now:** shows the primary and secondary carriers. Their checkboxes are outlined, so you can
   see what a lock would remove.
 - **Re-registering:** applying a lock makes the modem re-register, and the connection may drop for a few seconds.
+- **With quectel-5g-tools 1.11.0 or later** (older ones are ignored here): bands go through its `5g-lock --lte-bands= --nr-bands=`, so
+  the lock is kept in `/etc/config/quectel` and restored at every boot together with its cell lock. 3G bands
+  are left as they are. A selection that leaves out the band of a locked cell is refused, and so is a network
+  mode without 4G while an LTE cell lock is set. Without the tools, bands are set with mmcli directly.
+- **Two SIMs:** the band and cell locks belong to the modem, not to a SIM. Band lists stay in the modem across
+  a SIM switch, with or without quectel-5g-tools, so a SIM on another operator needs its bands in the list.
+  From quectel-5g-tools 1.12.0 a cell lock is applied only on the operator it was verified on
+  (`quectel.modem.cell_lock_operator`, shown on the page); older versions apply it to any SIM, and roll it
+  back when it leaves that SIM without service. The page warns when a cell lock was rolled back.
+- **Non-standalone 5G:** the NR carrier rides on the operator's LTE anchor: unticking that LTE band stops 5G
+  even with the NR band ticked.
 
 ### Cell Info
 
