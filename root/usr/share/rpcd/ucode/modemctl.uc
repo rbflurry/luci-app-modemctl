@@ -656,12 +656,23 @@ const methods = {
 
 			let out = [];
 			let lock = band_lock();
+			let modes = (allowed != '') ? split(allowed, '|') : [];
+
+			// Check the modes before anything is changed.
+			for (let mo in modes)
+				if (!match(mo, RE_MODE))
+					return { error: `Invalid mode "${mo}"` };
+
+			if (allowed != '' && preferred != '' && preferred != 'none' && (!match(preferred, RE_MODE) || index(modes, preferred) < 0))
+				return { error: `Preferred mode "${preferred}" must be one of the allowed modes` };
 
 			// Without 4G an LTE cell lock has nothing to camp on.
-			if (lock?.lte_cells && allowed != '' && index(split(allowed, '|'), '4g') < 0)
+			if (lock?.lte_cells && allowed != '' && index(modes, '4g') < 0)
 				return { error: 'An LTE cell lock is configured (quectel-5g-tools): a network mode without 4G would leave it nothing to camp on. Clear the cell lock first.' };
 
 			// Bands first: if 5g-lock refuses them, the modes stay as they are.
+			let locked_bands = false;
+
 			if (lock && bands != '') {
 				let r = lock_tool_bands(bands, supported);
 
@@ -670,18 +681,10 @@ const methods = {
 
 				push(out, r.output);
 				bands = '';
+				locked_bands = true;
 			}
 
 			if (allowed != '') {
-				let modes = split(allowed, '|');
-
-				for (let mo in modes)
-					if (!match(mo, RE_MODE))
-						return { error: `Invalid mode "${mo}"` };
-
-				if (preferred != '' && preferred != 'none' && (!match(preferred, RE_MODE) || index(modes, preferred) < 0))
-					return { error: `Preferred mode "${preferred}" must be one of the allowed modes` };
-
 				let args = [ '-m', m, `--set-allowed-modes=${allowed}` ];
 
 				if (preferred != '' && preferred != 'none' && length(modes) > 1)
@@ -689,8 +692,12 @@ const methods = {
 
 				let r = mm(...args);
 
+				// 5g-lock has already applied and saved the bands by now: say so,
+				// rather than let the error suggest nothing changed.
 				if (r.rc != 0)
-					return { error: `Setting modes failed: ${r.out}` };
+					return { error: locked_bands
+						? `The bands were applied and saved in /etc/config/quectel, but setting modes failed: ${r.out}`
+						: `Setting modes failed: ${r.out}` };
 
 				push(out, r.out);
 			}

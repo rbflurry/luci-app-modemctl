@@ -7,7 +7,7 @@ LUCI_DEPENDS:=+luci-base +rpcd-mod-ucode +modemmanager
 LUCI_PKGARCH:=all
 
 PKG_LICENSE:=Apache-2.0
-PKG_VERSION:=1.1.0
+PKG_VERSION:=1.2.0
 PKG_RELEASE:=1
 
 define Package/luci-app-modemctl/conffiles

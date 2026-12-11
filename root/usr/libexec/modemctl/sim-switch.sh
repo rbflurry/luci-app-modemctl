@@ -138,7 +138,14 @@ done
 # as its start_service). It waits lock_boot_wait for the AT port, which is
 # mute for a minute or two after a switch, then applies them and clears a
 # cell lock that leaves the modem without service.
-if [ -x /etc/init.d/5g-cell-lock ] && /etc/init.d/5g-cell-lock enabled &&
+# Only for a modem that came back usable: with no SIM, a SIM that needs
+# its PIN, or no modem at all, every lock would find no service and the
+# cell lock would be rolled back for a reason that is not its own.
+case "$M2_STATE" in
+	disabled|enabling|enabled|searching|registered|connecting|connected) USABLE=1 ;;
+	*) USABLE=0 ;;
+esac
+if [ $USABLE = 1 ] && [ -x /etc/init.d/5g-cell-lock ] && /etc/init.d/5g-cell-lock enabled &&
    [ "$(uci -q get quectel.modem.lock_at_boot)" != 0 ] &&
    { [ -n "$(uci -q get quectel.modem.lte_cells)" ] ||
      [ -n "$(uci -q get quectel.modem.nr5g_cells)" ] ||
@@ -147,6 +154,8 @@ if [ -x /etc/init.d/5g-cell-lock ] && /etc/init.d/5g-cell-lock enabled &&
 	WAIT="$(uci -q get quectel.modem.lock_boot_wait || echo 150)"
 	log "quectel-5g-tools will re-apply its band and cell locks in about ${WAIT}s (5g-cell-lock; logread -e 5g-lock)"
 	/etc/init.d/5g-cell-lock restart
+elif [ $USABLE = 0 ] && [ -x /etc/init.d/5g-cell-lock ]; then
+	log "modem not usable: quectel-5g-tools' locks were not re-applied; they will be at the next boot or SIM switch"
 fi
 
 log "done"
